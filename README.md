@@ -4,6 +4,10 @@ Buku kas pribadi untuk Android dan web. Catat pengeluaran dari foto struk, cocok
 
 [**Rilis v2.0**](https://github.com/codebyghiats/KantongKu/releases/tag/v2.0) · [Menjalankan aplikasi](#menjalankan-aplikasi) · [Laporkan masalah](https://github.com/codebyghiats/KantongKu/issues)
 
+[**Unduh APK Android v2.0**](https://github.com/codebyghiats/KantongKu/releases/download/v2.0/KantongKu-v2.0.apk)
+
+**Pengguna v1.0** — Android memasang v2.0 sebagai aplikasi terpisah karena ID paket berubah dari `com.kantongku.app` ke `id.kantongku.app`. Simpan cadangan JSON dari v1 jika tersedia, lalu coba impor ke v2 yang masih kosong. Periksa saldo, tanggal, dan jumlah transaksi sebelum menghapus versi lama. Pemulihan lintas versi APK belum diuji pada HP fisik.
+
 ## Pratinjau
 
 | Beranda | Pemindai struk | Anggaran bulanan |
