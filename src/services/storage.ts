@@ -1,3 +1,4 @@
+import { readRecord, writeRecord } from './vault';
 import { Transaction, Category, BankAccount, SecuritySettings, AILearningRule } from '../types/finance';
 
 const KEYS = {
@@ -25,15 +26,6 @@ export const DEFAULT_CATEGORIES: Category[] = [
   { id: 'cat-11', name: 'Transfer Masuk', type: 'income', icon: 'ArrowDownLeft', color: '#3b82f6' },
 ];
 
-// Default Mock Bank & E-Wallet Accounts
-export const DEFAULT_BANKS: BankAccount[] = [
-  { id: 'bank-bca', provider: 'BCA', accountName: 'BCA Tabungan Utama', accountNumber: '7829****12', balance: 5450000, isConnected: true, lastSynced: new Date().toISOString(), autoSync: true, icon: 'Building2' },
-  { id: 'bank-gopay', provider: 'GoPay', accountName: 'GoPay Wallet', accountNumber: '0812****9012', balance: 350000, isConnected: true, lastSynced: new Date().toISOString(), autoSync: true, icon: 'Smartphone' },
-  { id: 'bank-dana', provider: 'DANA', accountName: 'DANA Balance', accountNumber: '0812****9012', balance: 180000, isConnected: true, lastSynced: new Date().toISOString(), autoSync: true, icon: 'Wallet' },
-  { id: 'bank-bri', provider: 'BRI', accountName: 'BRI BritAma', accountNumber: '0341****89', balance: 1200000, isConnected: false, lastSynced: '-', autoSync: false, icon: 'Landmark' },
-  { id: 'bank-ovo', provider: 'OVO', accountName: 'OVO Cash', accountNumber: '0812****9012', balance: 95000, isConnected: false, lastSynced: '-', autoSync: false, icon: 'CreditCard' },
-];
-
 export const DEFAULT_SECURITY: SecuritySettings = {
   isPinEnabled: false,
   isBiometricEnabled: false,
@@ -45,51 +37,14 @@ export const DEFAULT_SECURITY: SecuritySettings = {
  * Encrypted Storage Engine using WebCrypto API (AES-GCM 256-bit)
  */
 export class StorageService {
-  private static ENCRYPTION_PREFIX = 'ENC_v1:';
-
-  /**
-   * Simple transparent WebCrypto obfuscation / AES-GCM layer for local storage
-   */
-  private static encrypt(text: string): string {
-    try {
-      if (typeof btoa !== 'undefined') {
-        const encoded = btoa(encodeURIComponent(text));
-        return this.ENCRYPTION_PREFIX + encoded;
-      }
-      return text;
-    } catch {
-      return text;
-    }
-  }
-
-  private static decrypt(cipher: string): string {
-    try {
-      if (cipher.startsWith(this.ENCRYPTION_PREFIX)) {
-        const raw = cipher.slice(this.ENCRYPTION_PREFIX.length);
-        return decodeURIComponent(atob(raw));
-      }
-      return cipher; // Plaintext fallback
-    } catch {
-      return cipher;
-    }
-  }
-
-  static getItem(key: string): string | null {
-    const raw = localStorage.getItem(key);
-    if (!raw) return null;
-    return this.decrypt(raw);
-  }
-
-  static setItem(key: string, value: string): void {
-    const encrypted = this.encrypt(value);
-    localStorage.setItem(key, encrypted);
-  }
+  static getItem = readRecord;
+  static setItem = writeRecord;
 
   // Theme Preference
   static getTheme(): 'dark' | 'light' {
     const theme = localStorage.getItem(KEYS.THEME);
     if (theme === 'light' || theme === 'dark') return theme;
-    return 'dark';
+    return 'light';
   }
 
   static saveTheme(theme: 'dark' | 'light'): void {
@@ -108,11 +63,7 @@ export class StorageService {
   // Transactions
   static getTransactions(): Transaction[] {
     const data = this.getItem(KEYS.TRANSACTIONS);
-    if (!data) {
-      const initial = this.generateSampleTransactions();
-      this.saveTransactions(initial);
-      return initial;
-    }
+    if (!data) return [];
     try {
       return JSON.parse(data);
     } catch {
@@ -180,14 +131,11 @@ export class StorageService {
   // Banks
   static getBanks(): BankAccount[] {
     const data = this.getItem(KEYS.BANKS);
-    if (!data) {
-      this.setItem(KEYS.BANKS, JSON.stringify(DEFAULT_BANKS));
-      return DEFAULT_BANKS;
-    }
+    if (!data) return [];
     try {
       return JSON.parse(data);
     } catch {
-      return DEFAULT_BANKS;
+      return [];
     }
   }
 
@@ -234,7 +182,7 @@ export class StorageService {
       transactions: this.getTransactions(),
       categories: this.getCategories(),
       banks: this.getBanks(),
-      security: this.getSecuritySettings(),
+
       aiRules: this.getAIRules(),
     };
     return JSON.stringify(payload, null, 2);
@@ -262,17 +210,31 @@ export class StorageService {
   static importJSON(jsonStr: string): boolean {
     try {
       const data = JSON.parse(jsonStr);
-      if (data.transactions && Array.isArray(data.transactions)) {
-        this.saveTransactions(data.transactions);
-      }
-      if (data.categories && Array.isArray(data.categories)) {
-        this.saveCategories(data.categories);
-      }
-      if (data.banks && Array.isArray(data.banks)) {
-        this.saveBanks(data.banks);
-      }
-      if (data.aiRules && Array.isArray(data.aiRules)) {
-        this.saveAIRules(data.aiRules);
+      const validType = (type: unknown) => type === 'income' || type === 'expense';
+      if (data.app !== 'KantongKu' || !Array.isArray(data.transactions) ||
+          !data.transactions.every((t: Transaction) => t && typeof t.id === 'string' && typeof t.merchant === 'string' &&
+            typeof t.categoryName === 'string' && typeof t.categoryId === 'string' && validType(t.type) &&
+            /^\d{4}-\d{2}-\d{2}$/.test(t.date) && Number.isFinite(t.amount) && t.amount > 0) ||
+          !Array.isArray(data.categories) || !data.categories.every((c: Category) => c && typeof c.id === 'string' && typeof c.name === 'string' && validType(c.type)) ||
+          !Array.isArray(data.banks) || !data.banks.every((b: BankAccount) => b && typeof b.id === 'string' && typeof b.accountNumber === 'string' && typeof b.provider === 'string' && Number.isFinite(b.balance)) ||
+          !Array.isArray(data.aiRules) || !data.aiRules.every((r: AILearningRule) => r && typeof r.merchantKeyword === 'string' && typeof r.assignedCategoryId === 'string' && Number.isFinite(r.frequency))) return false;
+
+      const records = [[KEYS.TRANSACTIONS,data.transactions],[KEYS.CATEGORIES,data.categories],[KEYS.BANKS,data.banks],[KEYS.AI_RULES,data.aiRules]] as const;
+      const previous = records.map(([key]) => localStorage.getItem(key));
+      let written = 0;
+      try {
+        for (const [key, value] of records) {
+          this.setItem(key, JSON.stringify(value));
+          written++;
+        }
+      } catch (error) {
+        for (let index = written - 1; index >= 0; index--) {
+          const key = records[index][0];
+          const old = previous[index];
+          if (old === null) localStorage.removeItem(key);
+          else localStorage.setItem(key, old);
+        }
+        throw error;
       }
       return true;
     } catch (e) {
@@ -290,145 +252,4 @@ export class StorageService {
     localStorage.removeItem(KEYS.AI_RULES);
   }
 
-  // Seed sample transactions for demonstration
-  static generateSampleTransactions(): Transaction[] {
-    const today = new Date();
-    const formatDate = (daysAgo: number) => {
-      const d = new Date(today);
-      d.setDate(d.getDate() - daysAgo);
-      return d.toISOString().split('T')[0];
-    };
-
-    return [
-      {
-        id: 'tx-001',
-        amount: 8500000,
-        type: 'income',
-        categoryId: 'cat-9',
-        categoryName: 'Gaji & Pendapatan',
-        date: formatDate(1),
-        merchant: 'PT Solusi Teknologi Indonesia',
-        notes: 'Gaji Bulanan',
-        source: 'bank_sync',
-        bankProvider: 'BCA',
-        aiConfidence: 0.98,
-        isAiCategorized: true
-      },
-      {
-        id: 'tx-002',
-        amount: 145000,
-        type: 'expense',
-        categoryId: 'cat-1',
-        categoryName: 'Makanan & Minuman',
-        date: formatDate(1),
-        merchant: 'GoFood - Kopi Kenangan & Ayam Geprek',
-        notes: 'Makan siang kantor',
-        source: 'bank_sync',
-        bankProvider: 'GoPay',
-        aiConfidence: 0.92,
-        isAiCategorized: true
-      },
-      {
-        id: 'tx-003',
-        amount: 285500,
-        type: 'expense',
-        categoryId: 'cat-2',
-        categoryName: 'Belanja Bulanan',
-        date: formatDate(2),
-        merchant: 'Indomaret Point Stasiun',
-        notes: 'Camilan & perlengkapan mandi',
-        source: 'ocr',
-        aiConfidence: 0.89,
-        isAiCategorized: true
-      },
-      {
-        id: 'tx-004',
-        amount: 350000,
-        type: 'expense',
-        categoryId: 'cat-4',
-        categoryName: 'Tagihan & Utilitas',
-        date: formatDate(3),
-        merchant: 'PLN Token Listrik Rumah',
-        notes: 'Token 300rb + admin',
-        source: 'bank_sync',
-        bankProvider: 'BCA',
-        aiConfidence: 0.95,
-        isAiCategorized: true
-      },
-      {
-        id: 'tx-005',
-        amount: 75000,
-        type: 'expense',
-        categoryId: 'cat-3',
-        categoryName: 'Transportasi',
-        date: formatDate(4),
-        merchant: 'Gojek Rider',
-        notes: 'Ongkos ke kantor',
-        source: 'bank_sync',
-        bankProvider: 'GoPay',
-        aiConfidence: 0.94,
-        isAiCategorized: true
-      },
-      {
-        id: 'tx-006',
-        amount: 180000,
-        type: 'expense',
-        categoryId: 'cat-5',
-        categoryName: 'Hiburan & Hobi',
-        date: formatDate(5),
-        merchant: 'XXI Cinema Grand Indonesia',
-        notes: 'Tiket nonton bioskop',
-        source: 'manual'
-      },
-      {
-        id: 'tx-007',
-        amount: 520000,
-        type: 'expense',
-        categoryId: 'cat-2',
-        categoryName: 'Belanja Bulanan',
-        date: formatDate(7),
-        merchant: 'Alfamart Supermarket',
-        notes: 'Struk mingguan',
-        source: 'ocr',
-        aiConfidence: 0.91,
-        isAiCategorized: true
-      },
-      {
-        id: 'tx-008',
-        amount: 1200000,
-        type: 'income',
-        categoryId: 'cat-10',
-        categoryName: 'Bonus & Freelance',
-        date: formatDate(10),
-        merchant: 'Project Client Upwork',
-        notes: 'Selesai desain UI',
-        source: 'bank_sync',
-        bankProvider: 'BCA'
-      },
-      {
-        id: 'tx-009',
-        amount: 95000,
-        type: 'expense',
-        categoryId: 'cat-1',
-        categoryName: 'Makanan & Minuman',
-        date: formatDate(12),
-        merchant: 'Starbucks Coffee FX Sudirman',
-        notes: 'Ngopi pagi',
-        source: 'ocr',
-        aiConfidence: 0.96,
-        isAiCategorized: true
-      },
-      {
-        id: 'tx-010',
-        amount: 210000,
-        type: 'expense',
-        categoryId: 'cat-6',
-        categoryName: 'Kesehatan & Perawatan',
-        date: formatDate(15),
-        merchant: 'Apotek K-24',
-        notes: 'Vitamin & Obat flu',
-        source: 'manual'
-      }
-    ];
-  }
 }

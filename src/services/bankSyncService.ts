@@ -33,45 +33,7 @@ export class BankSyncService {
     }
 
     const mockFeeds = this.generateMockFeeds(banks);
-    const addedTransactions: Transaction[] = [];
-    let totalAmount = 0;
-
-    for (const feed of mockFeeds) {
-      // Predict category via On-Device AI
-      const aiPred = AICategorizerService.predictCategory(feed.merchant, feed.notes, availableCategories);
-
-      const tx = StorageService.addTransaction({
-        amount: feed.amount,
-        type: feed.type,
-        categoryId: aiPred.categoryId,
-        categoryName: aiPred.categoryName,
-        date: feed.date,
-        merchant: feed.merchant,
-        notes: feed.notes,
-        source: 'bank_sync',
-        bankProvider: feed.provider,
-        aiConfidence: aiPred.confidence,
-        isAiCategorized: true,
-      });
-
-      addedTransactions.push(tx);
-      totalAmount += feed.amount;
-    }
-
-    // Update last synced timestamps for connected accounts
-    const allBanks = StorageService.getBanks();
-    allBanks.forEach(b => {
-      if (b.isConnected) {
-        b.lastSynced = new Date().toISOString();
-      }
-    });
-    StorageService.saveBanks(allBanks);
-
-    return {
-      addedCount: addedTransactions.length,
-      newTransactions: addedTransactions,
-      totalSyncedAmount: totalAmount,
-    };
+    return { addedCount: mockFeeds.length, newTransactions: [], totalSyncedAmount: mockFeeds.reduce((total, feed) => total + feed.amount, 0) };
   }
 
   /**

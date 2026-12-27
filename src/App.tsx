@@ -1,3 +1,4 @@
+import { localDate } from './services/localDate';
 import React, { useState, useEffect } from 'react';
 import { Navbar } from './components/Navbar';
 import { MobileNav } from './components/MobileNav';
@@ -20,7 +21,7 @@ import confetti from 'canvas-confetti';
 export function App() {
   const [showSplash, setShowSplash] = useState<boolean>(true);
   const [activeTab, setActiveTab] = useState<string>('dashboard');
-  const [isLocked, setIsLocked] = useState<boolean>(false);
+  const [isLocked, setIsLocked] = useState<boolean>(() => StorageService.getSecuritySettings().isPinEnabled);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [theme, setTheme] = useState<'dark' | 'light'>(StorageService.getTheme());
   const [isPrivacyHide, setIsPrivacyHide] = useState<boolean>(StorageService.getPrivacyHide());
@@ -142,21 +143,11 @@ export function App() {
 
   const handleTriggerBankSync = () => {
     const result = BankSyncService.syncConnectedAccounts(categories);
-    if (result.addedCount > 0) {
-      setTransactions(StorageService.getTransactions());
-      setBanks(StorageService.getBanks());
-
-      confetti({ particleCount: 50, spread: 50, origin: { y: 0.7 } });
-      showToast(
-        `Auto-sync berhasil! ${result.addedCount} transaksi baru diimpor (Rp ${result.totalSyncedAmount.toLocaleString('id-ID')}).`
-      );
-    } else {
-      showToast('Seluruh akun terhubung sudah tersinkronkan.');
-    }
+    showToast(result.addedCount ? 'Pratinjau simulasi: ' + result.addedCount + ' contoh transaksi. Buku kas tidak berubah.' : 'Tidak ada contoh untuk akun ini.');
   };
 
   // Calculate Budget Statuses
-  const currentMonth = new Date().toISOString().slice(0, 7);
+  const currentMonth = localDate().slice(0, 7);
   const monthExpenses = transactions.filter(t => t.type === 'expense' && t.date.startsWith(currentMonth));
 
   const budgetStatuses: BudgetStatus[] = categories
@@ -187,20 +178,40 @@ export function App() {
   const connectedBankBalance = banks.reduce((acc, b) => acc + (b.isConnected ? b.balance : 0), 0);
   const totalBalance = connectedBankBalance + (totalIncome - totalExpense);
 
+  useEffect(() => {
+    if (!security.isPinEnabled || isLocked || security.autoLockMinutes <= 0) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const arm = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => setIsLocked(true), security.autoLockMinutes * 60000);
+    };
+    const hide = () => { if (document.hidden) setIsLocked(true); };
+    arm();
+    window.addEventListener('pointerdown', arm);
+    window.addEventListener('keydown', arm);
+    document.addEventListener('visibilitychange', hide);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('pointerdown', arm);
+      window.removeEventListener('keydown', arm);
+      document.removeEventListener('visibilitychange', hide);
+    };
+  }, [security.isPinEnabled, security.autoLockMinutes, isLocked]);
+
+  if (isLocked) return <SecurityLock settings={security} onUnlock={() => setIsLocked(false)} />;
+
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col transition-colors duration-200">
+    <div className="min-h-screen app-shell flex flex-col transition-colors duration-200">
       
       {/* App Opening Transition Splash Screen */}
       {showSplash && <SplashScreen onFinished={() => setShowSplash(false)} />}
 
-      {/* Security Lock Screen Modal */}
-      {isLocked && !showSplash && <SecurityLock settings={security} onUnlock={() => setIsLocked(false)} />}
 
       {/* Header Navbar */}
       <Navbar
-        activeTab={activeTab}
+        activeTab={activeTab === 'add' ? 'transactions' : activeTab}
         setActiveTab={setActiveTab}
-        onLockApp={() => setIsLocked(true)}
+        onLockApp={() => security.isPinEnabled ? setIsLocked(true) : setIsSettingsOpen(true)}
         onOpenSettings={() => setIsSettingsOpen(true)}
         totalBalance={totalBalance}
         theme={theme}
@@ -214,8 +225,8 @@ export function App() {
         
         {/* Toast Alert Banner */}
         {toastMsg && (
-          <div className="fixed top-20 right-4 z-50 glass-card px-4 py-3 rounded-2xl border border-emerald-500/40 text-emerald-700 dark:text-emerald-300 text-xs font-semibold shadow-xl flex items-center space-x-2 animate-pulse">
-            <Sparkles className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+          <div className="fixed top-20 right-4 z-50 glass-card px-4 py-3 rounded-2xl border border-neutral-500/40 text-neutral-700 dark:text-neutral-300 text-xs font-semibold shadow-sm flex items-center space-x-2 ">
+            <Sparkles className="w-4 h-4 text-neutral-600 dark:text-neutral-400 shrink-0" />
             <span>{toastMsg}</span>
           </div>
         )}
@@ -223,20 +234,20 @@ export function App() {
         {/* Tab Router with Smooth Fade Transition */}
         <div key={activeTab} className="animate-tab-fade">
           {activeTab === 'dashboard' && (
-            <Dashboard
+            <Dashboard totalBalance={totalBalance}
               transactions={transactions}
               categories={categories}
               banks={banks}
               budgetStatuses={budgetStatuses}
               setActiveTab={setActiveTab}
-              onOpenAddModal={() => setActiveTab('transactions')}
+              onOpenAddModal={() => setActiveTab('add')}
               onTriggerBankSync={handleTriggerBankSync}
               isPrivacyHide={isPrivacyHide}
             />
           )}
 
-          {activeTab === 'transactions' && (
-            <TransactionList
+          {(activeTab === 'transactions' || activeTab === 'add') && (
+            <TransactionList masked={isPrivacyHide} initiallyOpen={activeTab === 'add'}
               transactions={transactions}
               categories={categories}
               onAddTransaction={handleAddTransaction}
@@ -253,7 +264,8 @@ export function App() {
             />
           )}
 
-          {activeTab === 'budget' && (
+          {isPrivacyHide && ['budget','reports'].includes(activeTab) && <button className="ink-button rounded-xl px-4 py-3" onClick={togglePrivacyHide}>Tampilkan nominal untuk melihat {activeTab === 'budget' ? 'anggaran' : 'laporan'}</button>}
+          {!isPrivacyHide && activeTab === 'budget' && (
             <Budgeting
               budgetStatuses={budgetStatuses}
               categories={categories}
@@ -262,7 +274,7 @@ export function App() {
           )}
 
           {activeTab === 'banks' && (
-            <BankIntegration
+            <BankIntegration transactions={transactions} categories={categories} onImported={setTransactions}
               banks={banks}
               onToggleBank={handleToggleBank}
               onTriggerSync={handleTriggerBankSync}
@@ -272,7 +284,7 @@ export function App() {
             />
           )}
 
-          {activeTab === 'reports' && (
+          {!isPrivacyHide && activeTab === 'reports' && (
             <VisualReports
               transactions={transactions}
               categories={categories}
@@ -294,7 +306,7 @@ export function App() {
       />
 
       {/* Responsive Bottom Navigation Bar */}
-      <MobileNav activeTab={activeTab} setActiveTab={setActiveTab} />
+      <MobileNav activeTab={activeTab === 'add' ? 'transactions' : activeTab} setActiveTab={setActiveTab} />
 
     </div>
   );

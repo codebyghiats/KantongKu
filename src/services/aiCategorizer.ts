@@ -1,3 +1,4 @@
+import { classifyMerchant } from './merchantClassifier';
 import { Category, AILearningRule } from '../types/finance';
 import { StorageService } from './storage';
 
@@ -99,6 +100,7 @@ export class AICategorizerService {
     notes: string = '',
     availableCategories: Category[]
   ): AICategorizationResult {
+    if (!availableCategories.length) return {categoryId: '', categoryName: '', confidence: 0, isLearnedFromUser: false};
     const text = `${merchant} ${notes}`.toLowerCase().trim();
     if (!text) {
       const fallback = availableCategories.find(c => c.id === 'cat-8') || availableCategories[0];
@@ -113,7 +115,7 @@ export class AICategorizerService {
     // 1. Check user-learned rules first (highest priority)
     const userRules = StorageService.getAIRules();
     for (const rule of userRules) {
-      if (text.includes(rule.merchantKeyword.toLowerCase())) {
+      if (merchant.trim().toLowerCase().replace(/\s+/g, ' ') === rule.merchantKeyword.toLowerCase()) {
         const cat = availableCategories.find(c => c.id === rule.assignedCategoryId);
         if (cat) {
           return {
@@ -127,9 +129,16 @@ export class AICategorizerService {
       }
     }
 
+    const learned = classifyMerchant(merchant, StorageService.getTransactions(), new Set(availableCategories.map(c => c.id)));
+    if (learned) {
+      const category = availableCategories.find(c => c.id === learned.categoryId)!;
+      return { categoryId: category.id, categoryName: category.name, confidence: learned.similarity, isLearnedFromUser: true };
+    }
+
     // 2. Check default built-in rules
+    const tokens = new Set(text.split(/[^a-z0-9.-]+/));
     for (const [kw, catId] of Object.entries(DEFAULT_KEYWORD_RULES)) {
-      if (text.includes(kw)) {
+      if (tokens.has(kw)) {
         const cat = availableCategories.find(c => c.id === catId);
         if (cat) {
           return {
@@ -140,48 +149,6 @@ export class AICategorizerService {
             isLearnedFromUser: false,
           };
         }
-      }
-    }
-
-    // 3. Fallback to frequency-based matching from past transaction history
-    const transactions = StorageService.getTransactions();
-    const words = text.split(/\s+/).filter(w => w.length > 2);
-
-    const categoryScores: Record<string, number> = {};
-    for (const tx of transactions) {
-      const txText = `${tx.merchant} ${tx.notes || ''}`.toLowerCase();
-      let matchScore = 0;
-
-      for (const word of words) {
-        if (txText.includes(word)) {
-          matchScore += 1;
-        }
-      }
-
-      if (matchScore > 0) {
-        categoryScores[tx.categoryId] = (categoryScores[tx.categoryId] || 0) + matchScore;
-      }
-    }
-
-    // Find highest score
-    let bestCatId: string | null = null;
-    let maxScore = 0;
-    for (const [catId, score] of Object.entries(categoryScores)) {
-      if (score > maxScore) {
-        maxScore = score;
-        bestCatId = catId;
-      }
-    }
-
-    if (bestCatId) {
-      const cat = availableCategories.find(c => c.id === bestCatId);
-      if (cat) {
-        return {
-          categoryId: cat.id,
-          categoryName: cat.name,
-          confidence: Math.min(0.85, 0.5 + maxScore * 0.1),
-          isLearnedFromUser: false,
-        };
       }
     }
 
@@ -201,8 +168,8 @@ export class AICategorizerService {
   static recordUserFeedback(merchant: string, assignedCategoryId: string): void {
     if (!merchant.trim()) return;
 
-    // Use primary token or merchant name
-    const keyword = merchant.trim().toLowerCase().split(/\s+/)[0];
+    // Keep corrections scoped to the complete merchant name.
+    const keyword = merchant.trim().toLowerCase().replace(/\s+/g, ' ');
     if (!keyword || keyword.length < 3) return;
 
     const rules = StorageService.getAIRules();

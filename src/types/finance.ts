@@ -18,7 +18,9 @@ export interface Transaction {
   date: string; // ISO format YYYY-MM-DD
   merchant: string;
   notes?: string;
-  source: 'manual' | 'ocr' | 'bank_sync';
+  source: 'manual' | 'ocr' | 'bank_sync' | 'bank_import' | 'notification';
+  bankAccountId?: string;
+  statementKey?: string;
   bankProvider?: string; // BCA, BRI, GoPay, OVO, DANA
   aiConfidence?: number; // 0 to 1
   isAiCategorized?: boolean;
@@ -48,7 +50,8 @@ export interface BudgetStatus {
 
 export interface OCRResult {
   merchant: string;
-  amount: number;
+  evidence: string;
+  amount: number | null;
   date: string;
   suggestedCategoryId: string;
   suggestedCategoryName: string;
